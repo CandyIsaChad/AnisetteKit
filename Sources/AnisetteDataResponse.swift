@@ -11,10 +11,12 @@ import Foundation
 public struct AnisetteDataResponse: Sendable, Codable, Equatable, Hashable {
     public let oneTimePassword: String
     public let machineID: String
+    public let routingInfo: String?
 
-    public init(oneTimePassword: String, machineID: String) {
+    public init(oneTimePassword: String, machineID: String, routingInfo: String? = nil) {
         self.oneTimePassword = oneTimePassword
         self.machineID = machineID
+        self.routingInfo = routingInfo
     }
 
     public init(from dictionary: [String: String]) throws {
@@ -25,5 +27,6 @@ public struct AnisetteDataResponse: Sendable, Codable, Equatable, Hashable {
         }
         self.oneTimePassword = otp
         self.machineID = mid
+        self.routingInfo = dictionary[AnisetteConstants.Headers.routingInfo]
     }
 }

@@ -10,6 +10,9 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 import anisette_core
 
 public enum ProvisioningStorage: Equatable, Sendable {
@@ -131,6 +134,15 @@ extension AnisetteClient {
         }
     }
 
+    private static func computeLocalUserID(for identifier: UUID) -> String {
+        #if canImport(CryptoKit)
+        let digest = SHA256.hash(data: Data(identifier.uuidBytes))
+        return digest.map { String(format: "%02x", $0) }.joined()
+        #else
+        return AnisetteConstants.defaultLocalUserID
+        #endif
+    }
+
     private func fetchHeaders(
         identifier: UUID,
         storage: ProvisioningStorage,
@@ -158,8 +170,19 @@ extension AnisetteClient {
             .with {
                 $0.oneTimePassword = response.oneTimePassword
                 $0.machineID       = response.machineID
-                if $0.deviceID == nil { $0.deviceID = identifier.uuidString.uppercased() }
-                if let storedRinfo = getStoredRoutingInfo(for: identifier) { $0.routingInfo = storedRinfo }
+                if customHeaders?.deviceID == nil || customHeaders?.deviceID?.isEmpty == true {
+                    $0.deviceID = identifier.uuidString.lowercased()
+                }
+                if customHeaders?.localUserID == nil || customHeaders?.localUserID?.isEmpty == true {
+                    $0.localUserID = Self.computeLocalUserID(for: identifier)
+                }
+                if customHeaders?.routingInfo == nil || customHeaders?.routingInfo?.isEmpty == true {
+                    if let respRinfo = response.routingInfo, !respRinfo.isEmpty {
+                        $0.routingInfo = respRinfo
+                    } else if let storedRinfo = getStoredRoutingInfo(for: identifier) {
+                        $0.routingInfo = storedRinfo
+                    }
+                }
                 if $0.date == nil && $0.clientTime == nil { $0.date = Date() }
                 if customHeaders?.clientInfo == nil { $0.clientInfo = self.clientInfo }
                 if customHeaders?.userAgent == nil { $0.userAgent = self.userAgent }
@@ -235,7 +258,7 @@ extension AnisetteClient {
     ) async throws -> Data {
         verboseLog("[AnisetteKit] Fetching provisioning URLs from Apple lookup...")
         let lookupURL = self.lookupURL
-        let lookupReq = createRequest(url: lookupURL, identifier: identifier, httpMethod: "GET", routingInfo: nil as String?, headers: customHeaders)
+        let lookupReq = createRequest(url: lookupURL, identifier: identifier, httpMethod: "GET", headers: customHeaders)
 
         let (lookupData, lookupResp) = try await sendRequest(lookupReq, step: "Lookup", endpointName: "Apple lookup")
         var activeRoutingInfo = extractRoutingInfo(from: lookupResp, data: lookupData) ?? customHeaders?.routingInfo
@@ -326,32 +349,36 @@ extension AnisetteClient {
         url: URL,
         identifier: UUID,
         httpMethod: String,
-        routingInfo: String?,
-        headers customHeaders: AnisetteRequestHeaders?
+        headers customHeaders: AnisetteRequestHeaders?,
+        includeProvisioningHeaders: Bool = false
     ) -> URLRequest {
         var req = URLRequest(url: url)
         req.httpMethod = httpMethod
 
-        let headers = AnisetteRequestHeaders.defaultHeaders
-            .applyingOverrides(customHeaders)
-            .with {
-                if $0.deviceID == nil { $0.deviceID = identifier.uuidString.uppercased() }
-                if let routingInfo { $0.routingInfo = routingInfo }
-                if $0.date == nil && $0.clientTime == nil { $0.date = Date() }
-                if customHeaders?.clientInfo == nil { $0.clientInfo = self.clientInfo }
-                if customHeaders?.userAgent == nil { $0.userAgent = self.userAgent }
-            }
+        let resolvedClientInfo = (customHeaders?.clientInfo).flatMap { $0.isEmpty ? nil : $0 } ?? self.clientInfo
+        let resolvedUserAgent = (customHeaders?.userAgent).flatMap { $0.isEmpty ? nil : $0 } ?? self.userAgent
+        let resolvedXcodeVersion = customHeaders?.rawHeaders["X-Xcode-Version"] ?? "27.0 (27A5218g)"
 
-        let dict = AnisetteHeadersDTO.toDictionary(from: headers)
-        for (k, v) in dict {
-            req.setValue(v, forHTTPHeaderField: k)
+        req.setValue(AnisetteConstants.Headers.contentTypePlist, forHTTPHeaderField: AnisetteConstants.Headers.contentType)
+        req.setValue(AnisetteConstants.Headers.contentTypePlist, forHTTPHeaderField: AnisetteConstants.Headers.accept)
+        req.setValue(resolvedClientInfo, forHTTPHeaderField: AnisetteConstants.Headers.clientInfo)
+        req.setValue(resolvedUserAgent, forHTTPHeaderField: AnisetteConstants.Headers.userAgent)
+        req.setValue(resolvedXcodeVersion, forHTTPHeaderField: "X-Xcode-Version")
+        req.setValue("com.apple.gs.xcode.auth", forHTTPHeaderField: "X-Apple-App-Info")
+        req.setValue("close", forHTTPHeaderField: "Connection")
+
+        if includeProvisioningHeaders {
+            let resolvedLocalUserID = (customHeaders?.localUserID).flatMap { $0.isEmpty ? nil : $0 } ?? Self.computeLocalUserID(for: identifier)
+            let resolvedDeviceID = (customHeaders?.deviceID).flatMap { $0.isEmpty ? nil : $0 } ?? identifier.uuidString.lowercased()
+            req.setValue(resolvedLocalUserID, forHTTPHeaderField: AnisetteConstants.Headers.localUserID)
+            req.setValue(resolvedDeviceID, forHTTPHeaderField: AnisetteConstants.Headers.deviceID)
         }
 
         return req
     }
 
     private func fetchSpim(startURL: URL, identifier: UUID, routingInfo: String? = nil, headers customHeaders: AnisetteRequestHeaders? = nil) async throws -> (spim: Data, routingInfo: String?) {
-        var req = createRequest(url: startURL, identifier: identifier, httpMethod: "POST", routingInfo: routingInfo, headers: customHeaders)
+        var req = createRequest(url: startURL, identifier: identifier, httpMethod: "POST", headers: customHeaders, includeProvisioningHeaders: true)
         req.httpBody = try? PropertyListSerialization.data(fromPropertyList: ["Header": [:], "Request": [:]] as [String: Any], format: .xml, options: 0)
 
         let (data, resp) = try await sendRequest(req, step: "fetchSpim", endpointName: "Apple SPIM")
@@ -369,7 +396,7 @@ extension AnisetteClient {
     }
 
     private func fetchPtmTk(endURL: URL, cpim: Data, identifier: UUID, routingInfo: String? = nil, headers customHeaders: AnisetteRequestHeaders? = nil) async throws -> (ptm: Data, tk: Data, routingInfo: String?) {
-        var req = createRequest(url: endURL, identifier: identifier, httpMethod: "POST", routingInfo: routingInfo, headers: customHeaders)
+        var req = createRequest(url: endURL, identifier: identifier, httpMethod: "POST", headers: customHeaders, includeProvisioningHeaders: true)
         req.httpBody = try? PropertyListSerialization.data(fromPropertyList: ["Header": [:], "Request": ["cpim": cpim.base64EncodedString()]] as [String: Any], format: .xml, options: 0)
 
         verboseLog("[AnisetteKit] fetchPtmTk posting cpim to Apple...")
