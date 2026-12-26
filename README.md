@@ -1,3 +1,18 @@
+## Patched Fork — Dec 2026 Provisioning & Header Alignment Fixes
+
+This fork of `mahee96/AnisetteKit` is used by [`CandyIsaChad/SideSign`](https://github.com/CandyIsaChad/SideSign) and [`CandyIsaChad/SideStore`](https://github.com/CandyIsaChad/SideStore) to align Anisette provisioning and returned headers with `nab138/isideload` and Apple's December 2026 GrandSlam checks:
+
+### What this fork fixes
+- **Per-device `X-Apple-I-MD-LU` & lowercase `X-Mme-Device-Id` (`Sources/AnisetteClient.swift`):** computes lowercase hex `SHA-256(identifier)` for `X-Apple-I-MD-LU` (instead of the hardcoded shared `0000...0001` value) and uses lowercase UUID strings for `X-Mme-Device-Id` in both provisioning and `fetchHeaders`.
+- **Minimal `isideload`-aligned provisioning headers (`Sources/AnisetteClient.swift`):** on `lookup`, `startMachineProvisioning`, and `finishMachineProvisioning`, sends `Content-Type: text/x-xml-plist`, `Accept: text/x-xml-plist`, `X-Mme-Client-Info`, `User-Agent`, `X-Xcode-Version`, `X-Apple-App-Info: com.apple.gs.xcode.auth`, `X-Apple-Client-App-Name: Xcode`, `X-Apple-I-Client-Bundle-Id: com.apple.dt.Xcode`, and `Connection: close` (adding `X-Apple-I-MD-LU` and `X-Mme-Device-Id` on start/finish), dropping the hardcoded Android `RINFO`, serial number, timestamp, timezone, and locale headers during provisioning.
+- **Preserves `X-Apple-I-MD-RINFO` (`Sources/AnisetteDataResponse.swift`, `Sources/AnisetteClient.swift`):** keeps optional `routingInfo` from `/v3/get_headers` responses instead of dropping it and falling back to Android `17106176`.
+- **Updated fallback `clientInfo` / `userAgent` (`Sources/Constants.swift`):** updates defaults from `<MacBookPro18,3> <macOS;26.6;25F84>` to `<MacBookPro17,1> <Mac OS X;27.2.1;26B131>` and `akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0`.
+
+### Related upstream references
+[AltSign#68](https://github.com/rileytestut/AltSign/pull/68) · [Cartouche#603](https://github.com/cartouche-app/Cartouche/issues/603) · [SideInstaller v2.7.1](https://github.com/FrizzleM/SideInstaller/releases/tag/v2.7.1) · [Sank6#36](https://github.com/Sank6/iCloud-Keychain-for-Linux/issues/36)
+
+---
+
 # AnisetteKit
 
 A high-performance, on-device Anisette Data generator and ADI emulation library for **iOS, macOS, tvOS, and visionOS** via Swift Package Manager.
