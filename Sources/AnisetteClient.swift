@@ -365,6 +365,8 @@ extension AnisetteClient {
         req.setValue(resolvedUserAgent, forHTTPHeaderField: AnisetteConstants.Headers.userAgent)
         req.setValue(resolvedXcodeVersion, forHTTPHeaderField: "X-Xcode-Version")
         req.setValue("com.apple.gs.xcode.auth", forHTTPHeaderField: "X-Apple-App-Info")
+        req.setValue("Xcode", forHTTPHeaderField: "X-Apple-Client-App-Name")
+        req.setValue("com.apple.dt.Xcode", forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id")
         req.setValue("close", forHTTPHeaderField: "Connection")
 
         if includeProvisioningHeaders {
